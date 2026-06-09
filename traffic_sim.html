@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>信号渋滞シミュレーション（Greenshields）</title>
+<style>
+  :root{
+    --ink:#1c1c1a; --line:#d8d8d2;
+    --green:#1d9e75; --red:#d85a30; --accent:#534ab7;
+    --text:#3a3a36; --muted:#7a7a72; --surface:#faf9f6; --card:#ffffff;
+    --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+    --sans:"Helvetica Neue",Arial,"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#fff;color:var(--text);font-family:var(--sans);font-size:15px;line-height:1.6;padding:20px;}
+  .wrap{max-width:880px;margin:0 auto;}
+  h1{font-size:20px;font-weight:500;margin:0 0 2px;color:var(--ink);}
+  .sub{color:var(--muted);font-size:13px;margin:0 0 20px;}
+  .controls{display:flex;flex-wrap:wrap;gap:18px 28px;align-items:flex-end;
+    padding:16px 18px;background:var(--surface);border:0.5px solid var(--line);border-radius:12px;margin-bottom:14px;}
+  .ctl{display:flex;flex-direction:column;gap:6px;}
+  .ctl label{font-size:12px;color:var(--muted);letter-spacing:.02em;}
+  .ctl .val{font-family:var(--mono);font-size:14px;color:var(--ink);}
+  input[type=range]{width:180px;accent-color:var(--accent);}
+  select{font-family:var(--sans);font-size:14px;padding:5px 8px;border:0.5px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);}
+  .derived{font-family:var(--mono);font-size:12px;color:var(--muted);}
+  .runrow{display:flex;align-items:center;gap:14px;margin-bottom:18px;}
+  #runBtn{font-family:var(--sans);font-size:15px;font-weight:500;color:#fff;background:var(--accent);
+    border:none;border-radius:9px;padding:10px 22px;cursor:pointer;transition:opacity .15s;}
+  #runBtn:hover{opacity:.88;} #runBtn:active{transform:scale(.985);} #runBtn:disabled{opacity:.5;cursor:default;}
+  .runrow .hint{font-size:12px;color:var(--muted);}
+  .hero{border:0.5px solid var(--line);border-radius:12px;padding:12px 12px 6px;background:var(--card);}
+  .hero h2{font-size:13px;font-weight:500;color:var(--muted);margin:0 0 6px 2px;letter-spacing:.02em;}
+  canvas{display:block;width:100%;}
+  .legend{display:flex;flex-wrap:wrap;gap:16px;font-size:12px;color:var(--muted);margin:8px 2px 0;}
+  .legend span{display:flex;align-items:center;gap:6px;}
+  .sw{width:16px;height:3px;border-radius:1px;display:inline-block;}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:18px 0;}
+  .card{background:var(--surface);border:0.5px solid var(--line);border-radius:10px;padding:12px 14px;}
+  .card .k{font-size:12px;color:var(--muted);margin-bottom:4px;}
+  .card .v{font-family:var(--mono);font-size:22px;color:var(--ink);font-weight:500;}
+  .card .v small{font-size:13px;color:var(--muted);font-weight:400;}
+  .status{font-family:var(--mono);font-size:13px;padding:2px 8px;border-radius:6px;display:inline-block;}
+  .st-over{background:#fae7e0;color:#993c1d;} .st-under{background:#e1f5ee;color:#0f6e56;}
+  .ts{border:0.5px solid var(--line);border-radius:12px;padding:12px 12px 6px;background:var(--card);}
+  .ts h2{font-size:13px;font-weight:500;color:var(--muted);margin:0 0 6px 2px;}
+  .note{font-size:12px;color:var(--muted);margin-top:10px;line-height:1.7;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>信号渋滞シミュレーション</h1>
+  <p class="sub">Greenshields型 v = v_max(1 − r_min/r) ／ 単線300m ／ 全量分速・v_max=2/3 km/min・r_min=3m</p>
+
+  <div class="controls">
+    <div class="ctl">
+      <label>流入車間 r_in（需要）</label>
+      <input type="range" id="rin" min="6" max="60" step="1" value="24">
+      <span class="val"><span id="rinV">24</span> m</span>
+    </div>
+    <div class="ctl">
+      <label>信号の数（等間隔）</label>
+      <input type="range" id="nsig" min="1" max="5" step="1" value="1">
+      <span class="val"><span id="nsigV">1</span> 個 → <span id="sigPos">150</span> m</span>
+    </div>
+    <div class="ctl">
+      <label>切替間隔（各色の長さ）</label>
+      <input type="range" id="phase" min="0.1" max="1.5" step="0.1" value="0.5">
+      <span class="val"><span id="phaseV">0.5</span> min</span>
+    </div>
+    <div class="ctl">
+      <label>信号の初期位相（t=0）</label>
+      <select id="ig"><option value="green" selected>青スタート</option><option value="red">赤スタート</option></select>
+    </div>
+    <div class="ctl">
+      <label>総時間</label>
+      <input type="range" id="dur" min="12" max="36" step="2" value="24">
+      <span class="val"><span id="durV">24</span> min</span>
+    </div>
+    <div class="ctl" style="gap:2px;">
+      <span class="derived">流入需要 q_in = <span id="qin">–</span> 台/min</span>
+      <span class="derived">自由流速度 v(r_in) = <span id="vin">–</span> km/min</span>
+    </div>
+  </div>
+
+  <div class="runrow">
+    <button id="runBtn">▶ シミュレート開始</button>
+    <span class="hint">条件を変えたら、このボタンで計算します（スライダー操作だけでは再計算しません）。</span>
+  </div>
+
+  <div class="hero">
+    <h2>時空間ダイアグラム　縦=位置(0–300m)・横=時間　／ 線の傾き=速度（水平=停止）</h2>
+    <canvas id="stCanvas" height="380"></canvas>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--ink)"></span>車両軌跡</span>
+      <span><span class="sw" style="background:var(--green)"></span>信号 青</span>
+      <span><span class="sw" style="background:var(--red)"></span>信号 赤</span>
+    </div>
+  </div>
+
+  <div class="cards">
+    <div class="card"><div class="k">平均密度指標 C̄_ρ</div><div class="v" id="cbar">–</div></div>
+    <div class="card"><div class="k">平均旅行時間</div><div class="v"><span id="tt">–</span><small> min</small></div></div>
+    <div class="card"><div class="k">旅行時間指数 TTI</div><div class="v" id="tti">–</div></div>
+    <div class="card"><div class="k">通過台数（実測）</div><div class="v"><span id="thr">–</span><small> 台/min</small></div></div>
+    <div class="card"><div class="k">飽和度 需要/容量</div><div class="v" id="sat">–</div></div>
+    <div class="card"><div class="k">状態</div><div class="v"><span class="status" id="stat">–</span></div></div>
+  </div>
+
+  <div class="ts">
+    <h2>瞬間密度指標 C_ρ(t) の推移　（破線=整数サイクル平均 C̄_ρ）</h2>
+    <canvas id="tsCanvas" height="150"></canvas>
+  </div>
+
+  <p class="note" id="capNote"></p>
+</div>
+
+<script>
+const VMAX=2000/3, RMIN=3, L=300, DT=0.01, WARMUP=4, JAM=L/RMIN;
+const FREE_TT=L/VMAX;
+const QMAX=(VMAX*0.5)/(2*RMIN);
+function vEq(s){ return s<=RMIN?0:VMAX*(1-RMIN/s); }
+function sigPositions(n){ const a=[]; for(let i=1;i<=n;i++) a.push(i*L/(n+1)); return a; }
+
+function simulate(rin, initialGreen, duration, phaseDur, nSig){
+  const sigs=sigPositions(nSig);
+  function isGreen(t){ const even=(Math.floor(t/phaseDur)%2)===0; return initialGreen?even:!even; }
+  function nearestSig(x){ for(const p of sigs){ if(p>=x) return p; } return Infinity; }
+  let cars=[], allTraj=[], series=[], exited=[];
+  let dsum=0, dcount=0;
+  const nSteps=Math.round(duration/DT);
+  for(let k=0;k<=nSteps;k++){
+    const t=k*DT, green=isGreen(t);
+    cars.sort((a,b)=>b.x-a.x);
+    for(let i=0;i<cars.length;i++){
+      let obs=Infinity;
+      if(i>0) obs=cars[i-1].x;
+      let capSig=Infinity;
+      if(!green){ const p=nearestSig(cars[i].x); if(p<Infinity){ obs=Math.min(obs,p); capSig=p; } }
+      cars[i].v=vEq(obs-cars[i].x);
+      cars[i].capSig=capSig;
+    }
+    if(t>=WARMUP){ dsum+=cars.length; dcount++; }
+    series.push({t, c:cars.length/JAM});
+    for(const c of cars) c.x+=c.v*DT;
+    cars.sort((a,b)=>b.x-a.x);
+    for(let i=0;i<cars.length;i++){
+      let cap=cars[i].capSig;
+      if(i>0) cap=Math.min(cap, cars[i-1].x-RMIN);
+      if(cars[i].x>cap) cars[i].x=cap;
+      cars[i].traj.push({t:t+DT, x:cars[i].x});
+    }
+    cars=cars.filter(c=>{
+      if(c.x>=L){ if((t+DT)>=WARMUP) exited.push((t+DT)-c.entryT); allTraj.push(c.traj); return false; }
+      return true;
+    });
+    let minx=Infinity; for(const c of cars) if(c.x<minx) minx=c.x;
+    if(cars.length===0 || minx>=rin) cars.push({x:0, entryT:t+DT, v:0, traj:[{t:t+DT,x:0}]});
+  }
+  for(const c of cars) allTraj.push(c.traj);
+  const cbar=dcount?(dsum/dcount)/JAM:0;
+  const avgTT=exited.length?exited.reduce((a,b)=>a+b,0)/exited.length:null;
+  return {allTraj, series, sigs, duration, initialGreen, phaseDur, cbar, avgTT,
+    tti:avgTT?avgTT/FREE_TT:null, thr:exited.length/(duration-WARMUP), demand:vEq(rin)/rin};
+}
+
+let last=null;
+function getMono(){return 'ui-monospace,Menlo,Consolas,monospace';}
+function fitCanvas(cv){
+  const dpr=window.devicePixelRatio||1, w=cv.clientWidth, h=parseInt(cv.getAttribute('height'));
+  cv.width=w*dpr; cv.height=h*dpr;
+  const ctx=cv.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0);
+  return {ctx,w,h};
+}
+
+function drawST(res){
+  const cv=document.getElementById('stCanvas'); const {ctx,w,h}=fitCanvas(cv);
+  ctx.clearRect(0,0,w,h);
+  const pL=44,pR=12,pT=8,pB=26, x0=pL,x1=w-pR,y0=h-pB,y1=pT, D=res.duration;
+  const TX=t=>x0+(t/D)*(x1-x0), PY=x=>y0-(x/L)*(y0-y1);
+  ctx.font='11px '+getMono(); ctx.textBaseline='middle';
+  for(let p=0;p<=300;p+=50){ const yy=PY(p);
+    ctx.strokeStyle='#eeeee9';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x0,yy);ctx.lineTo(x1,yy);ctx.stroke();
+    ctx.fillStyle='#9a9a92';ctx.textAlign='right';ctx.fillText(p+'m',x0-6,yy);}
+  ctx.textBaseline='top';ctx.textAlign='center';
+  for(let t=0;t<=D;t+=2){ const xx=TX(t);
+    ctx.strokeStyle='#f3f3ef';ctx.beginPath();ctx.moveTo(xx,y1);ctx.lineTo(xx,y0);ctx.stroke();
+    ctx.fillStyle='#9a9a92';ctx.fillText(t,xx,y0+5);}
+  const nph=Math.ceil(D/res.phaseDur);
+  for(const sp of res.sigs){ const ys=PY(sp);
+    for(let kp=0;kp<nph;kp++){ const ta=kp*res.phaseDur, tb=Math.min((kp+1)*res.phaseDur,D);
+      const even=(kp%2===0); const green=res.initialGreen?even:!even;
+      ctx.fillStyle=green?'#1d9e75':'#d85a30'; ctx.fillRect(TX(ta),ys-2,TX(tb)-TX(ta),4);} }
+  ctx.strokeStyle='rgba(28,28,26,0.6)';ctx.lineWidth=1;
+  for(const tr of res.allTraj){ if(tr.length<2) continue;
+    ctx.beginPath();ctx.moveTo(TX(tr[0].t),PY(tr[0].x));
+    for(let i=1;i<tr.length;i++) ctx.lineTo(TX(tr[i].t),PY(tr[i].x));
+    ctx.stroke();}
+  ctx.fillStyle='rgba(0,0,0,0.03)';ctx.fillRect(x0,y1,TX(WARMUP)-x0,y0-y1);
+}
+
+function drawTS(res){
+  const cv=document.getElementById('tsCanvas'); const {ctx,w,h}=fitCanvas(cv);
+  ctx.clearRect(0,0,w,h);
+  const pL=44,pR=12,pT=8,pB=22, x0=pL,x1=w-pR,y0=h-pB,y1=pT, D=res.duration;
+  const TX=t=>x0+(t/D)*(x1-x0), CY=c=>y0-c*(y0-y1);
+  ctx.font='11px '+getMono();ctx.textBaseline='middle';ctx.textAlign='right';
+  for(const c of [0,0.25,0.5,0.75,1]){const yy=CY(c);
+    ctx.strokeStyle='#eeeee9';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x0,yy);ctx.lineTo(x1,yy);ctx.stroke();
+    ctx.fillStyle='#9a9a92';ctx.fillText(c.toFixed(2),x0-6,yy);}
+  ctx.strokeStyle='#534ab7';ctx.lineWidth=1.4;ctx.beginPath();
+  res.series.forEach((p,i)=>{const xx=TX(p.t),yy=CY(Math.min(p.c,1));i?ctx.lineTo(xx,yy):ctx.moveTo(xx,yy);});ctx.stroke();
+  ctx.strokeStyle='#993c1d';ctx.setLineDash([6,4]);ctx.lineWidth=1.2;ctx.beginPath();
+  ctx.moveTo(TX(WARMUP),CY(res.cbar));ctx.lineTo(x1,CY(res.cbar));ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#993c1d';ctx.textAlign='left';ctx.textBaseline='bottom';
+  ctx.fillText('C̄_ρ='+res.cbar.toFixed(3),TX(WARMUP)+4,CY(res.cbar)-3);
+  ctx.fillStyle='rgba(0,0,0,0.03)';ctx.fillRect(x0,y1,TX(WARMUP)-x0,y0-y1);
+}
+
+function updateLabels(){
+  const rin=+rinEl.value, n=+nsigEl.value, ph=+phaseEl.value, dur=+durEl.value;
+  document.getElementById('rinV').textContent=rin;
+  document.getElementById('nsigV').textContent=n;
+  document.getElementById('sigPos').textContent=sigPositions(n).map(p=>Math.round(p)).join(' / ');
+  document.getElementById('phaseV').textContent=ph.toFixed(1);
+  document.getElementById('durV').textContent=dur;
+  document.getElementById('qin').textContent=(vEq(rin)/rin).toFixed(1);
+  document.getElementById('vin').textContent=(vEq(rin)/1000).toFixed(3);
+}
+
+function run(){
+  const rin=+rinEl.value, n=+nsigEl.value, ph=+phaseEl.value, dur=+durEl.value;
+  const initialGreen=document.getElementById('ig').value==='green';
+  const res=simulate(rin, initialGreen, dur, ph, n); last=res;
+  const SIG_CAP=QMAX*0.5, sat=res.demand/SIG_CAP;
+  document.getElementById('cbar').textContent=res.cbar.toFixed(3);
+  document.getElementById('tt').textContent=res.avgTT?res.avgTT.toFixed(3):'—';
+  document.getElementById('tti').textContent=res.tti?res.tti.toFixed(2):'—';
+  document.getElementById('thr').textContent=res.thr.toFixed(1);
+  document.getElementById('sat').textContent=sat.toFixed(2);
+  const st=document.getElementById('stat');
+  if(sat>1){st.textContent='過飽和';st.className='status st-over';}
+  else{st.textContent='非飽和';st.className='status st-under';}
+  drawST(res); drawTS(res);
+  let rT=0; for(let r=2*RMIN;r<=200;r+=0.1){ if(vEq(r)/r<=SIG_CAP){ rT=r; break; } }
+  document.getElementById('capNote').innerHTML=
+    '信号容量 ≒ '+SIG_CAP.toFixed(1)+' 台/min（青比0.5・1信号あたり）。流入需要がこれを超えると過飽和で待ち行列が発散します。'+
+    'この対称サイクルでは飽和の境界は r_in ≒ '+rT.toFixed(1)+' m で、切替間隔や信号数には一次近似で依存しません（同期・対称を仮定）。';
+}
+
+const rinEl=document.getElementById('rin'), nsigEl=document.getElementById('nsig'),
+      phaseEl=document.getElementById('phase'), durEl=document.getElementById('dur');
+[rinEl,nsigEl,phaseEl,durEl].forEach(el=>el.addEventListener('input',updateLabels));
+document.getElementById('runBtn').addEventListener('click',function(){
+  const b=this; b.disabled=true; b.textContent='計算中…';
+  setTimeout(()=>{ run(); b.disabled=false; b.textContent='▶ シミュレート開始'; }, 20);
+});
+window.addEventListener('resize',()=>{ if(last){drawST(last);drawTS(last);} });
+updateLabels(); run();
+</script>
+</body>
+</html>
